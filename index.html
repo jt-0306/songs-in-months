@@ -56,12 +56,15 @@ const MONTHS = [
   },
 ];
 /* stop here */
+const ANGLE = 165;
+const HOME_WASH = HOME_COLOURS.length > 1 ? `linear-gradient(${ANGLE}deg, ${HOME_COLOURS.join(", ")})` : `linear-gradient(${HOME_COLOURS[0]} 0 0)`;
+document.documentElement.style.setProperty("--wash", HOME_WASH); // there from the very first frame
 </script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 *{box-sizing:border-box;min-width:0}
-body{margin:0;min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:200px minmax(0,1fr);color:var(--ink);background:var(--wash,#777);font:500 16px/1.5 "Instrument Sans",system-ui,sans-serif}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:200px minmax(0,1fr);color:var(--ink);background:var(--wash) var(--end,transparent);font:500 16px/1.5 "Instrument Sans",system-ui,sans-serif}
 a{color:inherit;text-decoration:none}
 a:focus-visible,button:focus-visible{outline:3px solid;outline-offset:5px}
 nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:40px 24px 40px 40px;color:var(--nav,var(--ink));transition:color .2s}
@@ -93,11 +96,15 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
   .home{min-height:calc(100vh - 68px);min-height:calc(100dvh - 68px);padding-bottom:32px}
 }
 /* iPhone Safari: the page runs past the bottom of the screen, so the gradient shows behind the floating toolbar.
-   Don't add full-width fixed bars or a body background colour: Safari would paint the toolbar area solid instead. */
+   Don't add full-width fixed bars: Safari would paint the toolbar area solid instead. */
 @supports(-webkit-touch-callout:none){@media(max-width:760px){
-  body{min-height:calc(100lvh + 64px)}
+  body{position:relative;min-height:calc(100lvh + 64px)}
   .home{min-height:calc(100svh - 68px)}
-}}
+  main{transition:opacity .25s}
+  .old{position:absolute;inset:0;z-index:-1;pointer-events:none;transition:opacity .5s}
+}
+/* the homepage fits the screen, so it doesn't need to scroll up and down */
+@media(max-width:760px) and (orientation:portrait){body:has(.home){touch-action:pan-x pinch-zoom}}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -160,7 +167,7 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
     const [r, g, b] = c.map(v => (v / 255) ** 2.2);
     return .2126 * r + .7152 * g + .0722 * b > .19 ? "#000" : "#fff";
   };
-  const ANGLE = 165, turnBy = ANGLE * Math.PI / 180;
+  const turnBy = ANGLE * Math.PI / 180;
   let stops = []; // [place along the gradient from 0 to 1, colour] for each song
   function paint(songs) {
     const css = document.body.style, found = songs.filter(s => s.colour);
@@ -188,13 +195,23 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
   function paintHome() {
     const css = document.body.style, first = HOME_COLOURS[0];
     stops = [];
-    css.setProperty("--wash", HOME_COLOURS.length > 1 ? `linear-gradient(${ANGLE}deg, ${HOME_COLOURS.join(", ")})` : first);
+    css.setProperty("--wash", HOME_WASH);
     css.setProperty("--base", first);
     css.setProperty("--ink", ink([1, 3, 5].map(i => parseInt(first.slice(i, i + 2), 16))));
     css.removeProperty("--nav");
   }
+  // Safari on iPhone shows the page's plain background colour above and below the page itself:
+  // white above the top, then the gradient's last colour once you've scrolled down towards the end.
+  const iphone = CSS.supports("-webkit-touch-callout", "none");
+  function endColour() {
+    if (!iphone) return;
+    const css = document.body.style, room = document.documentElement.scrollHeight - innerHeight;
+    if (stops.length && scrollY > Math.min(100, room / 2)) css.setProperty("--end", rgb(colourAt(innerWidth / 2, document.body.offsetHeight)));
+    else css.removeProperty("--end");
+  }
   // Keeps the sidebar readable as the colours scroll past behind it.
   function navInk() {
+    endColour();
     if (stops.length) document.body.style.setProperty("--nav", ink(colourAt(80, scrollY + 110)));
   }
 
@@ -259,10 +276,26 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
     });
     paint(shown = songs);
   }
+  // The same fade for iPhones, where the browser's own one leaves the area behind Safari's toolbar white.
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  async function fade() {
+    main.style.opacity = 0;
+    await wait(250);
+    const old = el("div", { className: "old" });
+    old.style.background = document.body.style.getPropertyValue("--wash");
+    document.body.append(old);
+    await Promise.race([show(true), wait(1000)]);
+    old.offsetWidth; // so the fade starts from fully visible
+    old.style.opacity = 0;
+    main.style.opacity = "";
+    await wait(600);
+    old.remove();
+  }
   // Cross-fades to the new page, waiting up to a second for its covers. Older browsers just switch.
   addEventListener("hashchange", () => {
+    if (iphone && innerWidth <= 760 && !matchMedia("(prefers-reduced-motion: reduce)").matches) return fade();
     if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return show(true);
-    document.startViewTransition(() => Promise.race([show(true), new Promise(r => setTimeout(r, 1000))]));
+    document.startViewTransition(() => Promise.race([show(true), wait(1000)]));
   });
   addEventListener("scroll", navInk, { passive: true });
   addEventListener("resize", () => paint(shown));
