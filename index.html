@@ -67,7 +67,7 @@ document.documentElement.style.setProperty("--wash", HOME_WASH); // there from t
 body{position:relative;margin:0;min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:200px minmax(0,1fr);color:var(--ink);background:var(--wash) var(--end,transparent);font:500 16px/1.5 "Instrument Sans",system-ui,sans-serif}
 a{color:inherit;text-decoration:none}
 a:focus-visible,button:focus-visible{outline:3px solid;outline-offset:5px}
-nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:40px 24px 40px 40px;color:var(--nav,var(--ink));transition:color .2s}
+nav{position:sticky;top:0;align-self:start;max-height:100vh;overflow-y:auto;padding:40px 24px 40px 40px}
 nav a{display:flex;align-items:center;min-height:44px}
 nav a:hover,nav a[aria-current]{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:6px}
 nav section{margin-top:24px}
@@ -169,9 +169,13 @@ body:has(#player.on) .home{padding-bottom:120px}
 
   /* ---- Background: the songs' colours, in order, on the homepage's diagonal ---- */
   const rgb = c => `rgb(${c.join()})`;
-  const ink = c => {
-    const [r, g, b] = c.map(v => (v / 255) ** 2.2);
-    return .2126 * r + .7152 * g + .0722 * b > .19 ? "#000" : "#fff";
+  // Black or white, whichever is easier to read on the hardest of these colours.
+  const ink = (...colours) => {
+    const light = colours.map(c => {
+      const [r, g, b] = c.map(v => (v / 255) ** 2.2);
+      return .2126 * r + .7152 * g + .0722 * b + .05;
+    });
+    return Math.min(...light) * Math.max(...light) > 1.05 * .05 ? "#000" : "#fff";
   };
   const turnBy = ANGLE * Math.PI / 180;
   const iphone = CSS.supports("-webkit-touch-callout", "none");
@@ -186,9 +190,10 @@ body:has(#player.on) .home{padding-bottom:120px}
     stops = found.map((s, i) => [found.length > 1 ? i / (found.length - 1) : 0, s.colour]);
     const steps = Array.from({ length: 49 }, (_, i) => rgb(blend(i / 48)));
     setWash(`linear-gradient(${ANGLE}deg, ${steps.join(", ")})`);
-    const h = $("h1");
-    css.setProperty("--ink", ink(colourAt(h.offsetLeft + 160, h.offsetTop + h.offsetHeight / 2)));
-    navInk();
+    // one text colour for the whole page, so the title and the sidebar always match
+    css.setProperty("--ink", ink(...[$("h1"), ...nav.querySelectorAll("a")].map(n =>
+      colourAt(n.offsetLeft + Math.min(160, n.offsetWidth / 2), n.offsetTop + n.offsetHeight / 2))));
+    endColour();
   }
   // Every song's colour mixed by distance, so nothing starts or stops at a hard line.
   function blend(t) {
@@ -209,7 +214,6 @@ body:has(#player.on) .home{padding-bottom:120px}
     setWash(HOME_WASH);
     css.setProperty("--base", first);
     css.setProperty("--ink", ink([1, 3, 5].map(i => parseInt(first.slice(i, i + 2), 16))));
-    css.removeProperty("--nav");
   }
   // Safari on iPhone shows the page's plain background colour above and below the page itself:
   // white above the top, then the gradient's last colour once you've scrolled down towards the end.
@@ -218,11 +222,6 @@ body:has(#player.on) .home{padding-bottom:120px}
     const css = document.body.style, room = document.documentElement.scrollHeight - innerHeight;
     if (stops.length && scrollY > Math.min(100, room / 2)) css.setProperty("--end", rgb(colourAt(innerWidth / 2, document.body.offsetHeight)));
     else css.removeProperty("--end");
-  }
-  // Keeps the sidebar readable as the colours scroll past behind it.
-  function navInk() {
-    endColour();
-    if (stops.length) document.body.style.setProperty("--nav", ink(colourAt(80, scrollY + 110)));
   }
 
   /* ---- Playing: one Spotify player at the bottom, driven by the art ---- */
@@ -295,10 +294,10 @@ body:has(#player.on) .home{padding-bottom:120px}
     if (m) await Promise.race([Promise.all(m.songs.map(song)), wait(1500)]);
     if (hash !== location.hash) return;
     if (stillness.matches) return show(true);
-    const css = getComputedStyle(document.body), at = scrollY, ghost = main.cloneNode(false);
+    const css = getComputedStyle(document.body), at = scrollY, oldInk = css.color, ghost = main.cloneNode(false);
     ghost.inert = true;
     ghost.style.cssText = `top:${main.offsetTop - at}px;left:${main.offsetLeft}px;width:${main.offsetWidth}px;height:${main.offsetHeight}px;`
-      + `color:${css.color};--ink:${css.getPropertyValue("--ink")};--base:${css.getPropertyValue("--base")}`;
+      + `color:${oldInk};--ink:${css.getPropertyValue("--ink")};--base:${css.getPropertyValue("--base")}`;
     ghost.append(...main.childNodes);
     const old = layer, next = layer = old.cloneNode(); // keeps the old colours until the new ones are ready
     old.style.height = old.offsetHeight + "px";
@@ -308,6 +307,7 @@ body:has(#player.on) .home{padding-bottom:120px}
     main.style.opacity = .01;
     stack.append(ghost, next);
     show(true);
+    nav.animate([{ color: oldInk, offset: 0 }], { duration: 500, easing: "ease" }); // the sidebar changes in step
     await wait(50); // time for Safari to draw the new page before it shows
     const run = n => { n.style.opacity = ""; return n.animate({ opacity: [.01, 1] }, { duration: 500, easing: "ease" }).finished; };
     await Promise.allSettled([run(next), run(main)]);
@@ -319,7 +319,7 @@ body:has(#player.on) .home{padding-bottom:120px}
     if (!document.startViewTransition || stillness.matches) return show(true);
     document.startViewTransition(() => Promise.race([show(true), wait(1000)]));
   });
-  addEventListener("scroll", navInk, { passive: true });
+  addEventListener("scroll", endColour, { passive: true });
   addEventListener("resize", () => paint(shown));
   paintHome(); // readable until the covers arrive, or if they never do
   show().then(async () => { // then load the other months, newest first, so their pages open at once
