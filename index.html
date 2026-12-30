@@ -81,6 +81,10 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
 .art{width:100%;aspect-ratio:1;padding:0;border:0;border-radius:8px;overflow:hidden;background:#8883;color:inherit;font:inherit;cursor:pointer;box-shadow:0 12px 48px -12px #0005;transition:transform .3s}
 .art:hover,.art[aria-pressed=true]{transform:scale(1.02)}
 .art img{display:block;width:100%;height:100%;object-fit:contain}
+/* iPhone only: the stack of page backgrounds that new pages fade in on */
+#stack{position:absolute;inset:0;z-index:-1;overflow:hidden;overflow:clip;pointer-events:none}
+#stack>*{position:absolute;left:0;margin:0}
+#stack>i{top:0;width:100%;height:100%;will-change:opacity}
 #player{position:fixed;z-index:2;left:50%;bottom:16px;width:min(560px,calc(100% - 32px));height:80px;transform:translate(-50%,120px);transition:transform .35s}
 #player.on{transform:translate(-50%,0)}
 ::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation-duration:.5s}
@@ -98,7 +102,7 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
 /* iPhone Safari: the page runs past the bottom of the screen, so the gradient shows behind the floating toolbar.
    Don't add full-width fixed bars: Safari would paint the toolbar area solid instead. */
 @supports(-webkit-touch-callout:none){@media(max-width:760px){
-  body{min-height:calc(100lvh + 64px)}
+  body{position:relative;min-height:calc(100lvh + 64px)}
   .home{min-height:calc(100svh - 68px)}
 }
 /* the homepage fits the screen, so it doesn't need to scroll up and down */
@@ -167,13 +171,18 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
     return .2126 * r + .7152 * g + .0722 * b > .19 ? "#000" : "#fff";
   };
   const turnBy = ANGLE * Math.PI / 180;
+  const iphone = CSS.supports("-webkit-touch-callout", "none");
+  // iPhones draw the gradient on a layer of its own, and the page behind it never changes. Computers just set it on the page.
+  const stack = iphone && document.body.appendChild(el("div", { id: "stack", ariaHidden: "true" }));
+  let layer = stack && stack.appendChild(el("i"));
+  const setWash = wash => layer ? layer.style.background = wash : document.body.style.setProperty("--wash", wash);
   let stops = []; // [place along the gradient from 0 to 1, colour] for each song
   function paint(songs) {
     const css = document.body.style, found = songs.filter(s => s.colour);
     if (!found.length) return;
     stops = found.map((s, i) => [found.length > 1 ? i / (found.length - 1) : 0, s.colour]);
     const steps = Array.from({ length: 49 }, (_, i) => rgb(blend(i / 48)));
-    css.setProperty("--wash", `linear-gradient(${ANGLE}deg, ${steps.join(", ")})`);
+    setWash(`linear-gradient(${ANGLE}deg, ${steps.join(", ")})`);
     const h = $("h1");
     css.setProperty("--ink", ink(colourAt(h.offsetLeft + 160, h.offsetTop + h.offsetHeight / 2)));
     navInk();
@@ -194,14 +203,13 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
   function paintHome() {
     const css = document.body.style, first = HOME_COLOURS[0];
     stops = [];
-    css.setProperty("--wash", HOME_WASH);
+    setWash(HOME_WASH);
     css.setProperty("--base", first);
     css.setProperty("--ink", ink([1, 3, 5].map(i => parseInt(first.slice(i, i + 2), 16))));
     css.removeProperty("--nav");
   }
   // Safari on iPhone shows the page's plain background colour above and below the page itself:
   // white above the top, then the gradient's last colour once you've scrolled down towards the end.
-  const iphone = CSS.supports("-webkit-touch-callout", "none");
   function endColour() {
     if (!iphone) return;
     const css = document.body.style, room = document.documentElement.scrollHeight - innerHeight;
@@ -276,16 +284,33 @@ h1{margin:0;font-weight:600;font-size:clamp(44px,8vw,104px);line-height:1;letter
     paint(shown = songs);
   }
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  // iPhones go straight to the new page, as Safari shows white behind its toolbar during any fade.
-  // The old page stays up until the new one's covers are ready, then everything changes in one frame.
-  async function swap() {
+  // The iPhone version of the fade. Safari's own one shows white behind its toolbar, so here the old page
+  // stays fully solid while the new one fades in on top of it, and is only removed once it's covered.
+  async function fade() {
     const hash = location.hash, m = months.find(x => "#" + x.month === hash);
     if (m) await Promise.race([Promise.all(m.songs.map(song)), wait(1500)]);
-    if (hash === location.hash) show(true);
+    if (hash !== location.hash) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return show(true);
+    const css = getComputedStyle(document.body), at = scrollY, ghost = main.cloneNode(false);
+    ghost.inert = true;
+    ghost.style.cssText = `top:${main.offsetTop - at}px;left:${main.offsetLeft}px;width:${main.offsetWidth}px;height:${main.offsetHeight}px;`
+      + `color:${css.color};--ink:${css.getPropertyValue("--ink")};--base:${css.getPropertyValue("--base")}`;
+    ghost.append(...main.childNodes);
+    layer.style.height = layer.offsetHeight + "px";
+    layer.style.top = -at + "px";
+    const next = layer = el("i");
+    next.style.opacity = .01;
+    main.style.opacity = .01;
+    stack.append(ghost, next);
+    show(true);
+    await wait(50); // time for Safari to draw the new page before it shows
+    const run = n => { n.style.opacity = ""; return n.animate({ opacity: [.01, 1] }, { duration: 500, easing: "ease" }).finished; };
+    await Promise.allSettled([run(next), run(main)]);
+    while (next.previousSibling) next.previousSibling.remove();
   }
   // Cross-fades to the new page, waiting up to a second for its covers. Older browsers just switch.
   addEventListener("hashchange", () => {
-    if (iphone) return swap();
+    if (iphone) return fade();
     if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return show(true);
     document.startViewTransition(() => Promise.race([show(true), wait(1000)]));
   });
