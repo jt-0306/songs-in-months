@@ -154,6 +154,7 @@ body:has(#player.on) .home{padding-bottom:120px}
   // Groups similar pixels and picks the one with the most colour in it.
   function mainColour(img) {
     const c = el("canvas", { width: 48, height: 48 }), x = c.getContext("2d");
+    x.imageSmoothingEnabled = false; // browsers smooth differently, and a cover could get another colour in each
     x.drawImage(img, 0, 0, 48, 48);
     const d = x.getImageData(0, 0, 48, 48).data, groups = {};
     for (let i = 0; i < d.length; i += 4) {
@@ -169,13 +170,14 @@ body:has(#player.on) .home{padding-bottom:120px}
 
   /* ---- Background: the songs' colours, in order, on the homepage's diagonal ---- */
   const rgb = c => `rgb(${c.join()})`;
-  // Black or white, whichever is easier to read on the hardest of these colours.
+  // White if it reads well on all of these colours (4:1 contrast), otherwise whichever of black and white reads better.
   const ink = (...colours) => {
     const light = colours.map(c => {
       const [r, g, b] = c.map(v => (v / 255) ** 2.2);
       return .2126 * r + .7152 * g + .0722 * b + .05;
     });
-    return Math.min(...light) * Math.max(...light) > 1.05 * .05 ? "#000" : "#fff";
+    const white = 1.05 / Math.max(...light), black = Math.min(...light) / .05;
+    return white >= 4 || white > black ? "#fff" : "#000";
   };
   const turnBy = ANGLE * Math.PI / 180;
   const iphone = CSS.supports("-webkit-touch-callout", "none");
